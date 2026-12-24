@@ -1,0 +1,293 @@
+// ============================================================
+// FinGuard (finnGuard) — modelo de dados para dbdiagram.io
+// SGBD alvo: MySQL 8.x / MariaDB 10.5+ (InnoDB, utf8mb4)
+//
+// Como usar:
+//   1. Acesse https://dbdiagram.io/d
+//   2. Apague o conteúdo do editor e cole este arquivo inteiro
+//   3. O diagrama é desenhado automaticamente
+//
+// O dbdiagram (DBML) representa tabelas, colunas, tipos, chaves,
+// índices e relacionamentos. Triggers e CHECKs não fazem parte do
+// DBML: estão documentados nas notas das tabelas/colunas e
+// implementados em database/migrations/001_create_schema.sql.
+// ============================================================
+
+Project fingurad {
+  database_type: 'MySQL'
+  Note: '''
+    # FinGuard — modelo de dados (`fingurad`)
+
+    Plataforma de inteligência financeira: análise de crédito,
+    detecção de fraude e livro-razão contábil.
+
+    ## Regras de integridade
+    1. Todas as 10 tabelas possuem chave primária (`id`).
+    2. Chaves estrangeiras apontam para registros existentes
+       (`ON UPDATE RESTRICT ON DELETE RESTRICT`).
+    3. Valores financeiros usam `DECIMAL`, nunca `FLOAT`.
+    4. Uma transação não pode ser liquidada duas vezes
+       (`journal_entries.transaction_id` único + trigger).
+    5. Transação pendente não gera lançamento contábil como
+       liquidada (trigger exige `transactions.status = 'settled'`).
+    6. Débitos e créditos de um lançamento devem fechar o mesmo
+       valor (> 0) para confirmar (`status = 'posted'`).
+    7. Lançamentos confirmados (`posted`) e suas linhas não podem
+       ser alterados nem apagados; correção apenas por estorno
+       (`reverses_entry_id`).
+    8. Toda avaliação de crédito/fraude registra a versão do modelo
+       (`model_version NOT NULL`).
+
+    Triggers de integridade: `database/migrations/001_create_schema.sql`.
+  '''
+}
+
+// ------------------------------------------------------------
+// ENUMS
+// ------------------------------------------------------------
+
+Enum credit_application_status {
+  pending
+  under_review
+  approved
+  rejected
+  cancelled
+}
+
+Enum credit_decision {
+  approved
+  rejected
+  manual_review
+}
+
+Enum transaction_status {
+  pending
+  settled
+  failed
+  cancelled
+}
+
+Enum fraud_decision {
+  legitimate
+  fraudulent
+  manual_review
+}
+
+Enum account_status {
+  active
+  blocked
+  closed
+}
+
+Enum journal_entry_status {
+  draft
+  posted
+}
+
+Enum journal_line_entry_type {
+  debit
+  credit
+}
+
+// ------------------------------------------------------------
+// ACESSO
+// ------------------------------------------------------------
+
+Table roles {
+  id "bigint unsigned" [pk, increment, not null, note: 'Identificador do cargo']
+  name varchar(50) [not null, unique, note: 'Nome único do cargo (uq_roles_name)']
+  description varchar(255) [note: 'Descrição das permissões do cargo']
+
+  Note: 'Cargos e permissões de acesso ao sistema.'
+}
+
+Table users {
+  id "bigint unsigned" [pk, increment, not null, note: 'Identificador do usuário']
+  name varchar(150) [not null, note: 'Nome completo do usuário']
+  email varchar(255) [not null, unique, note: 'Login/e-mail único (uq_users_email)']
+  password_hash varchar(255) [not null, note: 'Somente hash bcrypt/Argon2; nunca a senha original']
+  role_id "bigint unsigned" [not null, note: 'Cargo do usuário (FK → roles.id)']
+  created_at datetime [not null, default: `CURRENT_TIMESTAMP`, note: 'Data/hora de criação']
+
+  Note: 'Usuários internos que acessam o sistema.'
+}
+
+// ------------------------------------------------------------
+// CLIENTES E CRÉDITO
+// ------------------------------------------------------------
+
+Table customers {
+  id "bigint unsigned" [pk, increment, not null, note: 'Identificador do cliente']
+  full_name varchar(150) [not null, note: 'Nome completo / razão social']
+  email varchar(255) [not null, unique, note: 'E-mail único do cliente (uq_customers_email)']
+  created_at datetime [not null, default: `CURRENT_TIMESTAMP`, note: 'Data/hora do cadastro']
+
+  Note: 'Clientes analisados pelo FinGuard.'
+}
+
+Table credit_applications {
+  id "bigint unsigned" [pk, increment, not null, note: 'Identificador da solicitação']
+  customer_id "bigint unsigned" [not null, note: 'Cliente solicitante (FK → customers.id)']
+  requested_amount decimal(15,2) [not null, note: 'Valor solicitado (CHECK > 0)']
+  status credit_application_status [not null, default: 'pending', note: 'Situação da solicitação']
+  created_at datetime [not null, default: `CURRENT_TIMESTAMP`, note: 'Data/hora da solicitação']
+
+  indexes {
+    customer_id [name: 'idx_credit_customer']
+    status [name: 'idx_credit_status']
+  }
+
+  Note: '''
+    Solicitações de crédito dos clientes.
+    CHECK `requested_amount > 0` (chk_credit_requested_amount).
+  '''
+}
+
+Table credit_assessments {
+  id "bigint unsigned" [pk, increment, not null, note: 'Identificador da avaliação']
+  application_id "bigint unsigned" [not null, note: 'Solicitação avaliada (FK → credit_applications.id)']
+  model_version varchar(30) [not null, note: 'Versão do modelo de crédito usado (regra 4)']
+  risk_score decimal(5,2) [not null, note: 'Escore de risco de 0 a 100 (CHECK BETWEEN 0 AND 100)']
+  decision credit_decision [not null, note: 'Decisão resultante']
+  assessed_at datetime [not null, default: `CURRENT_TIMESTAMP`, note: 'Data/hora da avaliação']
+
+  indexes {
+    application_id [name: 'idx_credit_assessment_application']
+  }
+
+  Note: '''
+    Avaliações de risco de crédito.
+    Uma solicitação pode ter várias avaliações (histórico/reavaliação).
+    `model_version` é obrigatório (regra 4).
+  '''
+}
+
+// ------------------------------------------------------------
+// TRANSAÇÕES E FRAUDE
+// ------------------------------------------------------------
+
+Table transactions {
+  id "bigint unsigned" [pk, increment, not null, note: 'Identificador da transação']
+  customer_id "bigint unsigned" [not null, note: 'Cliente dono da transação (FK → customers.id)']
+  amount decimal(15,2) [not null, note: 'Valor da transação (CHECK > 0)']
+  currency char(3) [not null, default: 'BRL', note: 'Moeda ISO 4217 com 3 letras (CHECK CHAR_LENGTH = 3)']
+  status transaction_status [not null, default: 'pending', note: 'Status da transação; settled é imutável']
+  settled_at datetime [note: 'Momento da liquidação; NULL enquanto não liquidada (preenchido por trigger)']
+  created_at datetime [not null, default: `CURRENT_TIMESTAMP`, note: 'Data/hora de criação']
+
+  indexes {
+    customer_id [name: 'idx_transaction_customer']
+    status [name: 'idx_transaction_status']
+  }
+
+  Note: '''
+    Transações financeiras dos clientes.
+    CHECK `amount > 0` e `CHAR_LENGTH(currency) = 3`.
+
+    Triggers: `trg_transactions_bi_settled_at` e `trg_transactions_bu_settlement`.
+    Uma transação `settled` é imutável e não pode ser liquidada duas vezes.
+  '''
+}
+
+Table fraud_assessments {
+  id "bigint unsigned" [pk, increment, not null, note: 'Identificador da avaliação']
+  transaction_id "bigint unsigned" [not null, note: 'Transação avaliada (FK → transactions.id)']
+  model_version varchar(30) [not null, note: 'Versão do modelo antifraude usado (regra 8)']
+  fraud_score decimal(5,2) [not null, note: 'Escore de fraude de 0 a 100 (CHECK BETWEEN 0 AND 100)']
+  decision fraud_decision [not null, note: 'Decisão resultante']
+  assessed_at datetime [not null, default: `CURRENT_TIMESTAMP`, note: 'Data/hora da avaliação']
+
+  indexes {
+    transaction_id [name: 'idx_fraud_transaction']
+  }
+
+  Note: '''
+    Avaliações antifraude das transações.
+    Uma transação pode ter várias avaliações; `model_version` é obrigatório.
+  '''
+}
+
+// ------------------------------------------------------------
+// LIVRO-RAZÃO (CONTABILIDADE)
+// ------------------------------------------------------------
+
+Table accounts {
+  id "bigint unsigned" [pk, increment, not null, note: 'Identificador da conta']
+  customer_id "bigint unsigned" [not null, note: 'Cliente titular da conta (FK → customers.id)']
+  account_type varchar(50) [not null, note: 'Ex.: checking, savings, receivable, payable, asset, liability, equity, revenue, expense']
+  status account_status [not null, default: 'active', note: 'Situação da conta']
+  created_at datetime [not null, default: `CURRENT_TIMESTAMP`, note: 'Data/hora de criação']
+
+  indexes {
+    customer_id [name: 'idx_account_customer']
+  }
+
+  Note: '''
+    Contas financeiras internas (plano de contas) vinculadas ao cliente.
+    Não guarda saldo: o saldo é derivado da soma das `journal_lines`.
+  '''
+}
+
+Table journal_entries {
+  id "bigint unsigned" [pk, increment, not null, note: 'Identificador do lançamento']
+  transaction_id "bigint unsigned" [unique, note: 'Transação liquidada que originou o lançamento (uq_journal_transaction); NULL em estorno']
+  reverses_entry_id "bigint unsigned" [unique, note: 'Lançamento original estornado por este (uq_journal_reversal); NULL se não for estorno']
+  description varchar(255) [not null, note: 'Descrição/histórico da operação']
+  status journal_entry_status [not null, default: 'draft', note: 'draft = em edição; posted = confirmado e imutável']
+  created_at datetime [not null, default: `CURRENT_TIMESTAMP`, note: 'Data/hora de criação']
+
+  indexes {
+    status [name: 'idx_journal_status']
+  }
+
+  Note: '''
+    Lançamentos contábeis gerados por transações liquidadas.
+
+    - Nasce sempre `draft`; só pode ser criado para transação `settled`.
+    - Para virar `posted`, precisa ter linhas com débitos = créditos > 0.
+    - `posted` é imutável: não pode ser alterado nem apagado.
+    - Correção: novo lançamento com `reverses_entry_id` apontando para o
+      original e linhas com débito/crédito invertidos (um estorno por lançamento).
+
+    Triggers: `trg_journal_entries_bi_insert`, `trg_journal_entries_bu_update`,
+    `trg_journal_entries_bd_delete`.
+  '''
+}
+
+Table journal_lines {
+  id "bigint unsigned" [pk, increment, not null, note: 'Identificador da linha']
+  journal_entry_id "bigint unsigned" [not null, note: 'Lançamento ao qual a linha pertence (FK → journal_entries.id)']
+  account_id "bigint unsigned" [not null, note: 'Conta movimentada (FK → accounts.id)']
+  entry_type journal_line_entry_type [not null, note: 'Natureza da linha: débito ou crédito']
+  amount decimal(15,2) [not null, note: 'Valor da linha (CHECK > 0)']
+
+  indexes {
+    journal_entry_id [name: 'idx_journal_line_entry']
+    account_id [name: 'idx_journal_line_account']
+  }
+
+  Note: '''
+    Linhas de débito e crédito de cada lançamento (partidas dobradas).
+    CHECK `amount > 0`.
+
+    Linhas de lançamento `posted` são imutáveis (não podem ser inseridas,
+    alteradas nem apagadas). Triggers: `trg_journal_lines_bi_insert`,
+    `trg_journal_lines_bu_update`, `trg_journal_lines_bd_delete`.
+  '''
+}
+
+// ------------------------------------------------------------
+// RELACIONAMENTOS (chaves estrangeiras)
+// ON UPDATE RESTRICT ON DELETE RESTRICT em todas
+// ------------------------------------------------------------
+
+Ref fk_users_role: users.role_id > roles.id [delete: restrict, update: restrict]
+Ref fk_credit_customer: credit_applications.customer_id > customers.id [delete: restrict, update: restrict]
+Ref fk_credit_assessment_application: credit_assessments.application_id > credit_applications.id [delete: restrict, update: restrict]
+Ref fk_transaction_customer: transactions.customer_id > customers.id [delete: restrict, update: restrict]
+Ref fk_fraud_transaction: fraud_assessments.transaction_id > transactions.id [delete: restrict, update: restrict]
+Ref fk_account_customer: accounts.customer_id > customers.id [delete: restrict, update: restrict]
+Ref fk_journal_transaction: journal_entries.transaction_id - transactions.id [delete: restrict, update: restrict]
+Ref fk_journal_reversal: journal_entries.reverses_entry_id - journal_entries.id [delete: restrict, update: restrict]
+Ref fk_journal_line_entry: journal_lines.journal_entry_id > journal_entries.id [delete: restrict, update: restrict]
+Ref fk_journal_line_account: journal_lines.account_id > accounts.id [delete: restrict, update: restrict]
