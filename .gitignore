@@ -1,0 +1,103 @@
+# ==========================================
+# FinnGuard — arquivos locais e sensíveis
+# ==========================================
+
+# Variáveis de ambiente e credenciais
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+*.env.local
+*.secret
+secrets/
+credentials/
+*_credentials.*
+*credentials*.json
+service-account*.json
+
+# Chaves privadas, certificados e tokens
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+*.jks
+id_rsa
+id_rsa.*
+id_ed25519
+id_ed25519.*
+*.token
+
+# Configurações locais que podem conter dados sensíveis
+config.local.*
+config.*.local.*
+.local/
+
+# Logs, temporários e arquivos de execução
+*.log
+logs/
+*.tmp
+*.temp
+*.swp
+*.swo
+*.bak
+*.old
+*.orig
+*.cache
+tmp/
+temp/
+.cache/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editores e IDEs
+.vscode/
+.idea/
+*.iml
+*.sublime-workspace
+*.sublime-project
+
+# Node.js
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+.npm/
+.nyc_output/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+ENV/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Java / Gradle / Maven
+.gradle/
+build/
+target/
+out/
+*.class
+
+# PHP / Composer
+/vendor/
+.phpunit.cache/
+
+# Bancos de dados locais e dumps
+*.sqlite
+*.sqlite3
+*.db
+*.dump
+*.sql.gz
+
+# Builds, distribuições e artefatos gerados
+dist/
+coverage/
