@@ -46,3 +46,24 @@ def credit_assessment(data: CreditAssessmentRequest):
 )
 def fraud_assessment(data: FraudAssessmentRequest):
     return assess_fraud(data)
+
+from app.schemas.credit_model import (
+    CreditModelRequest,
+    CreditModelResponse
+)
+
+from app.services.credit_model_service import (
+    assess_credit
+)
+
+@app.post(
+    "/api/v1/credit/model-assess",
+    response_model=CreditModelResponse
+)
+def model_credit_assessment(
+    request: CreditModelRequest
+):
+
+    return assess_credit(
+        request.model_dump()
+    )
