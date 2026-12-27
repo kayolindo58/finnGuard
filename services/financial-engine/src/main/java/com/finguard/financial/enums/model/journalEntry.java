@@ -94,7 +94,8 @@ public class journalEntry {
     }
 
     public List<journalLine> getLines(){
-        return lines;
+        return 
+        Collections.unmodifiableList(lines);
     }
 
     public boolean isPosted(){
