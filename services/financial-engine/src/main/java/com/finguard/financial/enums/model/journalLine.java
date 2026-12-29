@@ -1,9 +1,9 @@
 package com.finguard.financial.enums.model;
 
-import com.finguard.financial.enums.EntryType;
-
 import java.math.BigDecimal;
 import java.util.Objects;
+
+import com.finguard.financial.enums.EntryType;
 
 public class journalLine {
 
@@ -22,14 +22,14 @@ public class journalLine {
             throw new IllegalArgumentException("Account ID cannot be empty");
         }
 
-        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+        this.id = id;
+        this.account = Objects.requireNonNull(account, "Account cannot be null");
+        this.type = Objects.requireNonNull(type, "Entry type cannot be null");
+        this.amount = amount;
+
+        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0){
             throw new IllegalArgumentException("Amount must be positive");
         }
-
-        this.id = id;
-        this.account = Objects.requireNonNull(account);
-        this.type = Objects.requireNonNull(type);
-        this.amount = amount;
 
         if (!account.isActive()) {
             throw new IllegalArgumentException("Account must be active");
@@ -37,19 +37,19 @@ public class journalLine {
 
     }
 
-    public String getId(){
+    public String getId() {
         return id;
     }
 
-    public Account getAccount(){
+    public Account getAccount() {
         return account;
     }
 
-    public EntryType getType(){
+    public EntryType getType() {
         return type;
     }
 
-    public BigDecimal getAmount(){
+    public BigDecimal getAmount() {
         return amount;
     }
 }
